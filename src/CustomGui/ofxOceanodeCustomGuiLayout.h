@@ -299,10 +299,15 @@ inline ofJson customGuiPanelDataToJson(const CustomGuiPanelData& panel)
 inline CustomGuiPanelData customGuiPanelDataFromJson(const ofJson& json)
 {
     CustomGuiPanelData panel;
+    // Old documents without visibility used to open every panel on load.
+    panel.windowState.isOpen = true;
     if(json.contains("id")) panel.id = json["id"].get<std::string>();
     if(json.contains("name")) panel.name = json["name"].get<std::string>();
     if(json.contains("designMode")) panel.designMode = json["designMode"].get<bool>();
-    if(json.contains("windowState")) panel.windowState = customGuiWindowStateFromJson(json["windowState"]);
+    if(json.contains("windowState")){
+        panel.windowState = customGuiWindowStateFromJson(json["windowState"]);
+        if(!json["windowState"].contains("isOpen")) panel.windowState.isOpen = true;
+    }
     if(json.contains("layout")) panel.layout = customGuiLayoutFromJson(json["layout"]);
     return panel;
 }

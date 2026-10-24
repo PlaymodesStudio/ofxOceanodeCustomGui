@@ -196,7 +196,6 @@ void ofxOceanodeCustomGuiService::loadCustomGuis(const std::string& presetPath)
         if(looksLikeLegacySingleNodePanel) continue;
 
         panel.designMode = false;
-        panel.windowState.isOpen = true;
         sanitizedPanels.push_back(std::move(panel));
     }
 
