@@ -6,6 +6,7 @@
 #include "Nodes/ofxOceanodeNodeMacro.h"
 #include "ofxOceanodeColors.h"
 #include "imgui.h"
+#include "ofxOceanodeShared.h"
 #include <algorithm>
 
 customGuiSnapshots::customGuiSnapshots()
@@ -16,7 +17,7 @@ customGuiSnapshots::customGuiSnapshots()
 void customGuiSnapshots::setup()
 {
     color = ofColor(120, 210, 120);
-    description = "Recall and store snapshots for published Custom GUIs";
+    description = "Store, recall, glide and morph snapshots for published Custom GUIs";
 
     customGuiIndex.set("Custom GUI", -1, -1, -1);
     snapshotSlot.set("Snapshot", -1, -1, 0);
@@ -28,6 +29,20 @@ void customGuiSnapshots::setup()
     customGuiIndexParam = addParameter(customGuiIndex, ofxOceanodeParameterFlags_DisableSavePreset);
     snapshotSlotParam = addParameter(snapshotSlot, ofxOceanodeParameterFlags_DisableSavePreset);
     addParameter(showWindow);
+    morphAParam = addParameter(morphA.set("Morph A", -1, -1, 0), ofxOceanodeParameterFlags_DisableSavePreset);
+    morphBParam = addParameter(morphB.set("Morph B", -1, -1, 0), ofxOceanodeParameterFlags_DisableSavePreset);
+    addParameter(morph.set("Morph", 0, 0, 1), ofxOceanodeParameterFlags_DisableSavePreset);
+    addParameter(morphTime.set("Morph Time", 4, 0, 64), ofxOceanodeParameterFlags_DisableSavePreset);
+    addParameter(morphBeats.set("Morph Beats", true), ofxOceanodeParameterFlags_DisableSavePreset);
+    addParameter(morphGlide.set("Morph Glide", false), ofxOceanodeParameterFlags_DisableSavePreset);
+    addParameter(morphCurve.set("Morph Curve", 1, 0, 3), ofxOceanodeParameterFlags_DisableSavePreset)->cast<int>().setDropdownOptions({"Linear", "Ease", "Exp", "Log"});
+    addParameter(morphSwitch.set("Morph Switch", 1, 0, 2), ofxOceanodeParameterFlags_DisableSavePreset)->cast<int>().setDropdownOptions({"Start", "Middle", "End"});
+    for(auto* p : {&morphA, &morphB, &morphCurve, &morphSwitch})
+        listeners.push(p->newListener([this](int&) { syncMorphParameters(true, true); }));
+    listeners.push(morph.newListener([this](float&) { syncMorphParameters(true, true); }));
+    listeners.push(morphTime.newListener([this](float&) { syncMorphParameters(true, false); }));
+    for(auto* p : {&morphBeats, &morphGlide})
+        listeners.push(p->newListener([this](bool&) { syncMorphParameters(true, false); }));
 
     addInspectorParameter(matrixRows);
     addInspectorParameter(matrixCols);
@@ -55,7 +70,7 @@ void customGuiSnapshots::setup()
 
     listeners.push(snapshotSlot.newListener([this](int& slot) {
         if(suppressSnapshotListener) return;
-        if(slot < 0) return;
+        if(slot < 0 || ofxOceanodeShared::isPresetLoading()) return;
         recallSlot(slot);
     }));
 }
@@ -192,6 +207,11 @@ void customGuiSnapshots::refreshSnapshotOptions()
         options[slot] = label;
     }
     snapshotSlotParam->cast<int>().setDropdownOptions(options);
+    morphAParam->cast<int>().setDropdownOptions(options);
+    morphBParam->cast<int>().setDropdownOptions(options);
+    morphA.setMin(-1); morphA.setMax(maxSlot);
+    morphB.setMin(-1); morphB.setMax(maxSlot);
+    syncMorphParameters(false, false);
 
     int desiredSlot = snapshotSlot.get();
     if(bank != nullptr && !bank->currentSnapshotId.empty()) {
@@ -201,7 +221,7 @@ void customGuiSnapshots::refreshSnapshotOptions()
                 break;
             }
         }
-    } else if(desiredSlot > maxSlot) {
+    } else if(bank != nullptr || desiredSlot > maxSlot) {
         desiredSlot = -1;
     }
 
@@ -268,6 +288,7 @@ void customGuiSnapshots::renderMatrix(bool withControls)
             }
             ImGui::EndCombo();
         }
+        ofxOceanodeCustomGui::get(*targetContainer).drawCustomGuiSnapshotMorph(target->panelId);
         ImGui::Separator();
     }
 
@@ -417,5 +438,28 @@ void customGuiSnapshots::collectTargets(ofxOceanodeContainer* root, std::vector<
         if(ofxOceanodeNodeMacro* macro = dynamic_cast<ofxOceanodeNodeMacro*>(&node->getNodeModel())) {
             collectTargets(macro->getContainer().get(), out);
         }
+    }
+}
+
+void customGuiSnapshots::syncMorphParameters(bool write, bool apply)
+{
+    if(ofxOceanodeShared::isPresetLoading()) return;
+    auto* container = getSelectedTargetContainer();
+    const auto* target = getSelectedTarget();
+    if(!container || !target) return;
+    auto& gui = ofxOceanodeCustomGui::get(*container);
+    auto* m = gui.getCustomGuiSnapshotMorphSettings(target->panelId);
+    if(!m) return;
+    if(write){
+        m->a = morphA; m->b = morphB; m->amount = morph; m->time = morphTime;
+        m->beats = morphBeats; m->glide = morphGlide;
+        m->curve = morphCurve; m->switchPoint = morphSwitch;
+        gui.markCustomGuiSnapshotsDirty();
+        if(apply) gui.applyCustomGuiSnapshotMorph(target->panelId);
+    }else{
+        morphA.setWithoutEventNotifications(m->a); morphB.setWithoutEventNotifications(m->b);
+        morph.setWithoutEventNotifications(m->amount); morphTime.setWithoutEventNotifications(m->time);
+        morphBeats.setWithoutEventNotifications(m->beats); morphGlide.setWithoutEventNotifications(m->glide);
+        morphCurve.setWithoutEventNotifications(m->curve); morphSwitch.setWithoutEventNotifications(m->switchPoint);
     }
 }

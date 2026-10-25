@@ -218,7 +218,7 @@ void ofxOceanodeCustomGuiPanel::draw()
             for(auto& snapshot : snapshotBank->snapshots){
                 if(snapshot.id == snapshotBank->currentSnapshotId) return &snapshot;
             }
-            if(!snapshotBank->snapshots.empty()){
+            if(!snapshotBank->snapshots.empty() && !snapshotBank->currentSnapshotId.empty()){
                 snapshotBank->currentSnapshotId = snapshotBank->snapshots.front().id;
                 return &snapshotBank->snapshots.front();
             }
@@ -306,6 +306,9 @@ void ofxOceanodeCustomGuiPanel::draw()
             requestedZoom = ofClamp(zoomPercent / 100.0f, 0.25f, 4.0f);
         }
         ImGui::PopStyleColor();
+        if(canSnapshot && ImGui::CollapsingHeader("Snapshot Morph")){
+            container.drawCustomGuiSnapshotMorph(panel->id);
+        }
         if(panel->designMode){
             advanceHeaderRow();
             char nameBuffer[256];

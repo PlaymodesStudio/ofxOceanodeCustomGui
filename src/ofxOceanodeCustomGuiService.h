@@ -6,7 +6,7 @@
 // One service per canvas; the registry factory also attaches future macros.
 class ofxOceanodeCustomGuiService final : public ofxOceanodeCustomGuiExtension {
 public:
-    explicit ofxOceanodeCustomGuiService(ofxOceanodeContainer& owner) : owner(owner) {}
+    explicit ofxOceanodeCustomGuiService(ofxOceanodeContainer& owner);
     ~ofxOceanodeCustomGuiService() override;
     void clear() override;
     void draw() override;
@@ -66,6 +66,10 @@ public:
     const CustomGuiSnapshotData* getCustomGuiSnapshotBySlot(const std::string& panelId, int slot) const;
     std::string storeCustomGuiSnapshotToSlot(const std::string& panelId, int slot, const std::string& requestedName = "");
     bool recallCustomGuiSnapshotSlot(const std::string& panelId, int slot);
+    CustomGuiSnapshotMorphSettings* getCustomGuiSnapshotMorphSettings(const std::string& panelId);
+    bool applyCustomGuiSnapshotMorph(const std::string& panelId);
+    void drawCustomGuiSnapshotMorph(const std::string& panelId);
+    void updateSnapshotMorphs(double now);
     void requestCreateCustomGui(const std::string& parameterPath = "", CustomGuiWidgetType type = CustomGuiWidgetType::Slider, bool openInEdit = true);
     void drawCustomGuiCreationModal();
 
@@ -80,6 +84,16 @@ public:
 
 
 private:
+    struct SnapshotGlide {
+        CustomGuiSnapshotData from, to;
+        double start = 0.0, duration = 0.0;
+    };
+    bool applyingSnapshotBlend = false;
+    std::map<std::string, SnapshotGlide> snapshotGlides;
+    ofEventListener snapshotUpdateListener;
+    CustomGuiSnapshotData captureSnapshotValues(const std::string& panelId) const;
+    bool applySnapshotBlend(const std::string& panelId, const CustomGuiSnapshotData& a,
+                            const CustomGuiSnapshotData& b, float t, bool switched);
     void invalidateCustomGuiMembershipIndex();
     void invalidateCustomGuiParameterPathCache();
     void rebuildCustomGuiMembershipIndexIfNeeded() const;

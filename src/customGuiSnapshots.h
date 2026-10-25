@@ -26,6 +26,7 @@ private:
     };
 
     void refreshTargets();
+    void syncMorphParameters(bool write, bool apply);
     void refreshSnapshotOptions();
     void syncSelectionFromStoredIds();
     void renderMatrix(bool withControls);
@@ -43,6 +44,10 @@ private:
     ofParameter<int> customGuiIndex;
     ofParameter<int> snapshotSlot;
     ofParameter<bool> showWindow;
+    ofParameter<int> morphA, morphB, morphCurve, morphSwitch;
+    ofParameter<float> morph, morphTime;
+    ofParameter<bool> morphBeats, morphGlide;
+    std::shared_ptr<ofxOceanodeAbstractParameter> morphAParam, morphBParam;
     ofParameter<int> matrixRows;
     ofParameter<int> matrixCols;
     ofParameter<bool> showSnapshotNames;
