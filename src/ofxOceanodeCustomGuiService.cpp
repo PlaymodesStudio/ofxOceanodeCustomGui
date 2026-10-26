@@ -6,9 +6,18 @@
 #include "Nodes/ofxOceanodeNodeModel.h"
 #include "PresetSaveCleanup.h"
 #include "imgui.h"
+#include "CustomGui/ofxOceanodeCustomGuiSnapshotMorph.h"
+#include "ofxOceanodeShared.h"
 #include <algorithm>
 #include <set>
 #include <cstdio>
+
+ofxOceanodeCustomGuiService::ofxOceanodeCustomGuiService(ofxOceanodeContainer& owner) : owner(owner)
+{
+    snapshotUpdateListener = ofEvents().update.newListener([this](ofEventArgs&) {
+        updateSnapshotMorphs(ofGetElapsedTimef());
+    });
+}
 
 void ofxOceanodeCustomGuiService::invalidateCustomGuiMembershipIndex()
 {
@@ -206,6 +215,7 @@ void ofxOceanodeCustomGuiService::loadCustomGuis(const std::string& presetPath)
 
 void ofxOceanodeCustomGuiService::loadCustomGuiSnapshots(const std::string& presetPath)
 {
+    snapshotGlides.clear();
     customGuiStoragePath = presetPath;
     customGuiSnapshotBanks.clear();
 
@@ -455,6 +465,7 @@ CustomGuiPanelData& ofxOceanodeCustomGuiService::createCustomGuiPanel(const std:
 
 bool ofxOceanodeCustomGuiService::deleteCustomGuiPanel(const std::string& panelId)
 {
+    snapshotGlides.erase(panelId);
     const std::string removedPanelId = panelId;
     const auto* removedPanel = getCustomGuiPanelData(removedPanelId);
     if(removedPanel == nullptr) return false;
@@ -767,11 +778,12 @@ std::string ofxOceanodeCustomGuiService::createCustomGuiSnapshot(const std::stri
     if(snapshot.parameterValues.empty()) return "";
 
     bank->customGuiName = panel->name;
+    const auto createdId = snapshot.id;
     bank->snapshots.push_back(std::move(snapshot));
     std::sort(bank->snapshots.begin(), bank->snapshots.end(), [](const CustomGuiSnapshotData& a, const CustomGuiSnapshotData& b){
         return a.slot < b.slot;
     });
-    bank->currentSnapshotId = bank->snapshots.back().id;
+    bank->currentSnapshotId = createdId;
     markCustomGuiSnapshotsDirty();
     return bank->currentSnapshotId;
 }
@@ -842,7 +854,7 @@ std::string ofxOceanodeCustomGuiService::storeCustomGuiSnapshotToSlot(const std:
 
 bool ofxOceanodeCustomGuiService::recallCustomGuiSnapshot(const std::string& panelId, const std::string& snapshotId)
 {
-    if(snapshotId.empty()) return false;
+    if(snapshotId.empty() || applyingSnapshotBlend || ofxOceanodeShared::isPresetLoading()) return false;
     CustomGuiSnapshotBank* bank = getCustomGuiSnapshotBank(panelId);
     const CustomGuiPanelData* panel = getCustomGuiPanelData(panelId);
     if(bank == nullptr || panel == nullptr) return false;
@@ -852,39 +864,21 @@ bool ofxOceanodeCustomGuiService::recallCustomGuiSnapshot(const std::string& pan
     });
     if(it == bank->snapshots.end()) return false;
 
-    bool appliedAny = false;
-    for(const auto& pair : it->parameterValues){
-        // A former control may now be a Scope. Old snapshots must not write
-        // to parameters that are currently represented only by scopes.
-        bool hasScope = false;
-        bool hasControl = false;
-        for(const auto& widget : panel->layout.widgets){
-            if(widget.parameterRef.parameterPath != pair.first) continue;
-            if(widget.type == CustomGuiWidgetType::Scope) hasScope = true;
-            else hasControl = true;
-        }
-        if(hasScope && !hasControl) continue;
-        ofxOceanodeAbstractParameter* parameter = findCustomGuiParameter(pair.first);
-        if(parameter == nullptr) continue;
-        if(!isCustomGuiSnapshotSupportedType(parameter->valueType())) continue;
-
-        RouterSnapshot routerSnapshot;
-        routerSnapshot.type = pair.second.type;
-        routerSnapshot.value = pair.second.value;
-
-        try {
-            MacroRouterValueDispatch::applyValue(parameter, routerSnapshot);
-            appliedAny = true;
-        } catch(const std::exception& e) {
-            ofLogWarning("ofxOceanodeContainer") << "Error recalling custom GUI snapshot parameter " << pair.first << ": " << e.what();
-        }
+    snapshotGlides.erase(panelId);
+    const auto settings = bank->morph;
+    const double bpm = std::max(1.0f, owner.getTransportState().bpm);
+    const double duration = settings.beats ? settings.time * 60.0 / bpm : settings.time;
+    if(settings.glide && duration > 0.001){
+        snapshotGlides[panelId] = {captureSnapshotValues(panelId), *it, ofGetElapsedTimef(), duration};
+        return true;
     }
-
-    if(appliedAny){
-        bank->currentSnapshotId = snapshotId;
+    const auto snapshot = *it;
+    const bool applied = applySnapshotBlend(panelId, snapshot, snapshot, 1.0f, true);
+    if(applied){
+        bank->currentSnapshotId = snapshot.id;
         markCustomGuiSnapshotsDirty();
     }
-    return appliedAny;
+    return applied;
 }
 
 bool ofxOceanodeCustomGuiService::renameCustomGuiSnapshot(const std::string& panelId, const std::string& snapshotId, const std::string& requestedName)
@@ -1008,6 +1002,7 @@ ofJson ofxOceanodeCustomGuiService::captureState() const {
             {"snapshots", customGuiSnapshotBanksToJson(customGuiSnapshotBanks)}};
 }
 void ofxOceanodeCustomGuiService::restoreState(const ofJson& target, const ofJson& opposite){
+    snapshotGlides.clear();
     if(target.is_null() || opposite.is_null()) return;
     // Apply only changed IDs. Unrelated panel layout edits made since this
     // graph operation remain intact, without introducing GUI value history.
@@ -1128,6 +1123,7 @@ void ofxOceanodeCustomGuiService::migrateCanvasPanelsTo(ofxOceanodeCustomGuiServ
 }
 ofxOceanodeCustomGuiService::~ofxOceanodeCustomGuiService() = default;
 void ofxOceanodeCustomGuiService::clear() {
+    snapshotGlides.clear();
     customGuiPanels.clear(); customGuiPanelsData.clear(); customGuiSnapshotBanks.clear();
     customGuiParameterPathCache.clear(); customGuiPanelParameterIndex.clear(); customGuiPublishedParameterIndex.clear();
     customGuiMembershipIndexDirty = true; customGuiStoragePath.clear();
@@ -1140,6 +1136,7 @@ void ofxOceanodeCustomGuiService::nodesChanged() {
     invalidateCustomGuiMembershipIndex();
 }
 void ofxOceanodeCustomGuiService::loadPreset(const std::string& path) {
+    snapshotGlides.clear();
     loadCustomGuis(path); loadCustomGuiSnapshots(path);
 }
 void ofxOceanodeCustomGuiService::savePreset(const std::string& path) {
@@ -1311,4 +1308,148 @@ void ofxOceanodeCustomGuiService::restoreNodeBindings(const ofJson& bindings) {
                 markCustomGuisDirty();
             }
         }
+}
+
+CustomGuiSnapshotMorphSettings* ofxOceanodeCustomGuiService::getCustomGuiSnapshotMorphSettings(const std::string& panelId)
+{
+    auto* bank = getOrCreateCustomGuiSnapshotBank(panelId);
+    return bank ? &bank->morph : nullptr;
+}
+
+CustomGuiSnapshotData ofxOceanodeCustomGuiService::captureSnapshotValues(const std::string& panelId) const
+{
+    CustomGuiSnapshotData state;
+    const auto* panel = getCustomGuiPanelData(panelId);
+    if(!panel) return state;
+    for(const auto& widget : panel->layout.widgets){
+        if(widget.type == CustomGuiWidgetType::Scope) continue;
+        auto* parameter = findCustomGuiParameter(widget.parameterRef.parameterPath);
+        if(!parameter || !isCustomGuiSnapshotSupportedType(parameter->valueType())) continue;
+        auto value = MacroRouterValueDispatch::captureValue(parameter);
+        state.parameterValues[widget.parameterRef.parameterPath] = {value.type, value.value};
+    }
+    return state;
+}
+
+bool ofxOceanodeCustomGuiService::applySnapshotBlend(const std::string& panelId,
+    const CustomGuiSnapshotData& a, const CustomGuiSnapshotData& b, float t, bool sw)
+{
+    if(applyingSnapshotBlend) return false;
+    struct ApplyingGuard {
+        bool& flag;
+        explicit ApplyingGuard(bool& flag) : flag(flag) { flag = true; }
+        ~ApplyingGuard() { flag = false; }
+    } guard(applyingSnapshotBlend);
+    const auto* panel = getCustomGuiPanelData(panelId);
+    if(!panel) return false;
+    // Iterate today's controls: removed bindings and Scope-only publications
+    // must never be written by an old snapshot. Resolve paths each time so
+    // deleting nodes during a glide cannot leave stale parameter pointers.
+    std::set<std::string> paths;
+    for(const auto& widget : panel->layout.widgets)
+        if(widget.type != CustomGuiWidgetType::Scope && !widget.parameterRef.parameterPath.empty())
+            paths.insert(widget.parameterRef.parameterPath);
+    bool applied = false;
+    for(const auto& path : paths){
+        auto* parameter = findCustomGuiParameter(path);
+        if(!parameter || parameter->hasInConnection() || !isCustomGuiSnapshotSupportedType(parameter->valueType())) continue;
+        const auto ai = a.parameterValues.find(path), bi = b.parameterValues.find(path);
+        const CustomGuiSnapshotValue* side = sw
+            ? (bi != b.parameterValues.end() ? &bi->second : nullptr)
+            : (ai != a.parameterValues.end() ? &ai->second : nullptr);
+        if(!side || side->type != parameter->valueType()) continue;
+        try {
+            const bool both = ai != a.parameterValues.end() && bi != b.parameterValues.end();
+            const ofJson value = both ? customGuiSnapshotMorph::blend(ai->second, bi->second, t, sw, parameter->getName()) : side->value;
+            if(MacroRouterValueDispatch::captureValue(parameter).value != value){
+                RouterSnapshot snapshot;
+                snapshot.type = side->type; snapshot.value = value;
+                MacroRouterValueDispatch::applyValue(parameter, snapshot);
+            }
+            applied = true;
+        } catch(const std::exception& e){
+            ofLogWarning("ofxOceanodeCustomGui") << "Snapshot parameter " << path << ": " << e.what();
+        }
+    }
+    return applied;
+}
+
+bool ofxOceanodeCustomGuiService::applyCustomGuiSnapshotMorph(const std::string& panelId)
+{
+    if(applyingSnapshotBlend || ofxOceanodeShared::isPresetLoading()) return false;
+    auto* bank = getCustomGuiSnapshotBank(panelId);
+    if(!bank) return false;
+    const auto m = bank->morph;
+    const auto* a = getCustomGuiSnapshotBySlot(panelId, m.a);
+    const auto* b = getCustomGuiSnapshotBySlot(panelId, m.b);
+    if(!a || !b) return false;
+    snapshotGlides.erase(panelId);
+    const float t = customGuiSnapshotMorph::curve(m.amount, m.curve);
+    const bool applied = applySnapshotBlend(panelId, *a, *b, t, customGuiSnapshotMorph::switched(t, m.switchPoint));
+    if(applied){
+        bank->currentSnapshotId = t <= 0 ? a->id : t >= 1 ? b->id : std::string();
+        markCustomGuiSnapshotsDirty();
+    }
+    return applied;
+}
+
+void ofxOceanodeCustomGuiService::updateSnapshotMorphs(double now)
+{
+    if(ofxOceanodeShared::isPresetLoading()) { snapshotGlides.clear(); return; }
+    for(auto it = snapshotGlides.begin(); it != snapshotGlides.end(); ){
+        auto* bank = getCustomGuiSnapshotBank(it->first);
+        const auto* target = bank ? getCustomGuiSnapshotBySlot(it->first, it->second.to.slot) : nullptr;
+        if(!target || target->id != it->second.to.id){ it = snapshotGlides.erase(it); continue; }
+        const float u = ofClamp((now - it->second.start) / it->second.duration, 0.0, 1.0);
+        const float t = customGuiSnapshotMorph::curve(u, bank->morph.curve);
+        applySnapshotBlend(it->first, it->second.from, it->second.to, t,
+                           customGuiSnapshotMorph::switched(t, bank->morph.switchPoint));
+        if(u >= 1){
+            bank->currentSnapshotId = it->second.to.id;
+            markCustomGuiSnapshotsDirty();
+            it = snapshotGlides.erase(it);
+        } else ++it;
+    }
+}
+
+void ofxOceanodeCustomGuiService::drawCustomGuiSnapshotMorph(const std::string& panelId)
+{
+    auto* settings = getCustomGuiSnapshotMorphSettings(panelId);
+    if(!settings) return;
+    ImGui::PushID(panelId.c_str());
+    auto& m = *settings;
+    bool changed = ImGui::Checkbox("Glide", &m.glide);
+    ImGui::SameLine(); ImGui::SetNextItemWidth(100);
+    changed |= ImGui::SliderFloat("Time", &m.time, 0, 64, m.beats ? "%.2f beats" : "%.2f s");
+    ImGui::SameLine(); changed |= ImGui::Checkbox("Beats", &m.beats);
+    auto combo = [&](const char* label, int& slot){
+        const auto* selected = getCustomGuiSnapshotBySlot(panelId, slot);
+        ImGui::SetNextItemWidth(120);
+        bool edit = false;
+        if(ImGui::BeginCombo(label, selected ? selected->name.c_str() : "-")){
+            if(ImGui::Selectable("-", slot < 0)){ slot = -1; edit = true; }
+            if(const auto* bank = getCustomGuiSnapshotBank(panelId)) for(const auto& s : bank->snapshots){
+                ImGui::PushID(s.slot);
+                if(ImGui::Selectable(s.name.c_str(), s.slot == slot)){ slot = s.slot; edit = true; }
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        return edit;
+    };
+    bool blendChanged = combo("A", m.a);
+    ImGui::SameLine(); blendChanged |= combo("B", m.b);
+    ImGui::SetNextItemWidth(std::max(80.0f, ImGui::GetContentRegionAvail().x - 65));
+    blendChanged |= ImGui::SliderFloat("Morph", &m.amount, 0, 1);
+    ImGui::SetNextItemWidth(120);
+    blendChanged |= ImGui::Combo("Curve", &m.curve, "Linear\0Ease\0Exp (slow start)\0Log (fast start)\0");
+    ImGui::SameLine(); ImGui::SetNextItemWidth(120);
+    blendChanged |= ImGui::Combo("Switch", &m.switchPoint, "At the start\0In the middle\0At the end\0");
+    if(changed || blendChanged) markCustomGuiSnapshotsDirty();
+    if(blendChanged) applyCustomGuiSnapshotMorph(panelId);
+    if(snapshotGlides.count(panelId)){
+        const auto& g = snapshotGlides.at(panelId);
+        ImGui::ProgressBar(ofClamp(float((ofGetElapsedTimef()-g.start)/g.duration), 0.0f, 1.0f));
+    }
+    ImGui::PopID();
 }

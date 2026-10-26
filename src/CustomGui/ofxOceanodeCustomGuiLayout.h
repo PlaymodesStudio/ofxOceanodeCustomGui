@@ -93,11 +93,19 @@ struct CustomGuiSnapshotData {
     std::map<std::string, CustomGuiSnapshotValue> parameterValues;
 };
 
+struct CustomGuiSnapshotMorphSettings {
+    int a = -1, b = -1;
+    float amount = 0.0f, time = 4.0f;
+    bool beats = true, glide = false;
+    int curve = 1, switchPoint = 1;
+};
+
 struct CustomGuiSnapshotBank {
     std::string customGuiId;
     std::string customGuiName;
     std::string currentSnapshotId;
     std::vector<CustomGuiSnapshotData> snapshots;
+    CustomGuiSnapshotMorphSettings morph;
 };
 
 inline std::string customGuiWidgetTypeToString(CustomGuiWidgetType type)
@@ -388,6 +396,9 @@ inline ofJson customGuiSnapshotBankToJson(const CustomGuiSnapshotBank& bank)
     json["customGuiId"] = bank.customGuiId;
     json["customGuiName"] = bank.customGuiName;
     json["currentSnapshotId"] = bank.currentSnapshotId;
+    const auto& m = bank.morph;
+    json["morph"] = {{"a", m.a}, {"b", m.b}, {"amount", m.amount}, {"time", m.time},
+                     {"beats", m.beats}, {"glide", m.glide}, {"curve", m.curve}, {"switch", m.switchPoint}};
     json["snapshots"] = ofJson::array();
     for(const auto& snapshot : bank.snapshots){
         json["snapshots"].push_back(customGuiSnapshotDataToJson(snapshot));
@@ -401,6 +412,15 @@ inline CustomGuiSnapshotBank customGuiSnapshotBankFromJson(const ofJson& json)
     if(json.contains("customGuiId")) bank.customGuiId = json["customGuiId"].get<std::string>();
     if(json.contains("customGuiName")) bank.customGuiName = json["customGuiName"].get<std::string>();
     if(json.contains("currentSnapshotId")) bank.currentSnapshotId = json["currentSnapshotId"].get<std::string>();
+    if(json.contains("morph") && json["morph"].is_object()){
+        const auto& m = json["morph"];
+        bank.morph.a = m.value("a", -1); bank.morph.b = m.value("b", -1);
+        bank.morph.amount = ofClamp(m.value("amount", 0.0f), 0.0f, 1.0f);
+        bank.morph.time = ofClamp(m.value("time", 4.0f), 0.0f, 64.0f);
+        bank.morph.beats = m.value("beats", true); bank.morph.glide = m.value("glide", false);
+        bank.morph.curve = ofClamp(m.value("curve", 1), 0, 3);
+        bank.morph.switchPoint = ofClamp(m.value("switch", 1), 0, 2);
+    }
     if(json.contains("snapshots") && json["snapshots"].is_array()){
         for(const auto& snapshotJson : json["snapshots"]){
             bank.snapshots.push_back(customGuiSnapshotDataFromJson(snapshotJson));
