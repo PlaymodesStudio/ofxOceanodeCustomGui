@@ -917,12 +917,14 @@ void drawSpectrumDisplay(ImDrawList* drawList, const ImVec2& min, const ImVec2& 
     drawList->PopClipRect();
 }
 
-bool renderTextureLikeWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofTexture* texture, const char* unavailableLabel)
+bool renderTextureLikeWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter& parameter, const char* unavailableLabel)
 {
     ImGui::BeginGroup();
     drawWidgetLabel(context, widget, context.label);
     const ImVec2 itemSize = widgetItemSize(context);
     ImGui::InvisibleButton("##texture", itemSize);
+    if(ImGui::IsItemVisible()) parameter.markUsedByView();
+    ofTexture* texture = parameter.cast<ofTexture*>().getParameter().get();
     ImDrawList* drawList = ImGui::GetWindowDrawList();
     const ImVec2 min = ImGui::GetItemRectMin();
     const ImVec2 max = ImGui::GetItemRectMax();
@@ -955,7 +957,7 @@ bool renderWaveformWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget
     }
 
     if(isTextureParameter(*parameter)){
-        return renderTextureLikeWidget(context, widget, parameter->cast<ofTexture*>().getParameter().get(), "Texture unavailable");
+        return renderTextureLikeWidget(context, widget, *parameter, "Texture unavailable");
     }
 
     if(isFloatVectorParameter(*parameter)){
@@ -1044,7 +1046,7 @@ bool renderWaveformWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget
 bool renderTextureWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter* parameter)
 {
     if(parameter == nullptr) return false;
-    return renderTextureLikeWidget(context, widget, parameter->cast<ofTexture*>().getParameter().get(), "Texture unavailable");
+    return renderTextureLikeWidget(context, widget, *parameter, "Texture unavailable");
 }
 
 bool renderVUMeterWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter* parameter)
