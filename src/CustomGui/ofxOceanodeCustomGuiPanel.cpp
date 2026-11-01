@@ -822,6 +822,12 @@ void ofxOceanodeCustomGuiPanel::draw()
                         container.getContainer().showParameterInCanvas(*parameter);
                         ImGui::CloseCurrentPopup();
                     }
+                    // The timeline's items (Add to Timeline, Remove from
+                    // Timeline, ...), as on the parameter in its node.
+                    if(auto* automation = container.getContainer().getAutomationExtension()){
+                        ImGui::Separator();
+                        automation->drawParameterMenu(*parameter);
+                    }
                     ImGui::Separator();
                     if(canResetToDefault && ImGui::Selectable("Default")){
                         resetParameterToDefaultValue(widget, *parameter);
