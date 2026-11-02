@@ -1164,7 +1164,7 @@ void ofxOceanodeCustomGuiService::collectBoundParameters(std::unordered_set<ofxO
                 if(auto* parameter = findCustomGuiParameter(value.first)) out.insert(parameter);
 }
 void ofxOceanodeCustomGuiService::drawCanvasMenu() {
-    if(ImGui::Selectable("Add Custom GUI")) requestCreateCustomGui();
+    if(ImGui::Selectable("New Custom GUI")) requestCreateCustomGui();
 }
 void ofxOceanodeCustomGuiService::migrateTo(ofxOceanodeCustomGuiExtension& target, const std::map<std::string,std::string>& names) {
     migrateCanvasPanelsTo(dynamic_cast<ofxOceanodeCustomGuiService&>(target), names);
