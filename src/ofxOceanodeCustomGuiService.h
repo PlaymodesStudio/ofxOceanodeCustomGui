@@ -30,6 +30,11 @@ public:
     void restoreNodeBindings(const ofJson& bindings) override;
     void migrateTo(ofxOceanodeCustomGuiExtension& target, const std::map<std::string,std::string>& names) override;
     void importMovedState(const ofJson& state, const std::map<std::string,std::string>& names) override;
+    std::vector<PanelWindow> panelWindows() const override;
+    void setPanelOpen(const std::string& id, bool open) override;
+    void setWindowHostLabel(const std::string& label) override { windowHostLabel = label; }
+    // A host's name for this canvas's panel windows (a MacroMixer source), or empty.
+    const std::string& getWindowHostLabel() const { return windowHostLabel; }
     ofxOceanodeContainer& getContainer() const { return owner; }
     ofJson getCustomGuisJsonForReview() const;
     ofJson getCustomGuiSnapshotsJsonForReview() const;
@@ -119,6 +124,7 @@ private:
     mutable std::unordered_set<std::string> customGuiPublishedParameterIndex;
     mutable bool customGuiMembershipIndexDirty = true;
     std::string customGuiStoragePath;
+    std::string windowHostLabel;
     bool customGuisDirty = false;
     bool customGuiParametersNeedPruning = false;
     bool customGuiSnapshotsDirty = false;

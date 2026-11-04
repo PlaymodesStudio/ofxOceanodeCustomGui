@@ -1258,6 +1258,16 @@ void ofxOceanodeCustomGuiService::windowState(ofJson& state, bool restore) {
         }
     }
 }
+std::vector<ofxOceanodeCustomGuiExtension::PanelWindow> ofxOceanodeCustomGuiService::panelWindows() const {
+    std::vector<PanelWindow> windows;
+    for(const auto& panel : customGuiPanelsData)
+        windows.push_back({panel.id, panel.name.empty() ? std::string("Custom GUI") : panel.name, panel.windowState.isOpen});
+    return windows;
+}
+void ofxOceanodeCustomGuiService::setPanelOpen(const std::string& id, bool open) {
+    // The window only: a host's choice is not the canvas's to save.
+    if(auto* data = getCustomGuiPanelData(id)) data->windowState.isOpen = open;
+}
 std::vector<ofxOceanodeCustomGuiExtension::WindowEntry> ofxOceanodeCustomGuiService::windowEntries(const std::string& prefix) {
     std::vector<WindowEntry> entries;
             for(const auto& panel : getCustomGuiPanelsData()) {

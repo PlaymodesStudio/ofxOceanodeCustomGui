@@ -104,13 +104,16 @@ void ofxOceanodeCustomGuiPanel::draw()
     sanitizeSelectedIndices();
 
     std::string title = panel->name.empty() ? "Custom GUI" : panel->name;
-    std::string canvasLabel = container.getContainer().getCanvasID();
+    // A host (a MacroMixer source) names the window and keys its id, which
+    // then stays the same across activations; else the canvas does.
+    const std::string& hostLabel = container.getWindowHostLabel();
+    std::string canvasLabel = hostLabel.empty() ? container.getContainer().getCanvasID() : hostLabel;
     if(!canvasLabel.empty() && canvasLabel != "Canvas"){
-        ofStringReplace(canvasLabel, "_", " ");
+        if(hostLabel.empty()) ofStringReplace(canvasLabel, "_", " ");
         title += " (" + canvasLabel + ")";
     }
     if(panel->designMode) title += " [DESIGN]";
-    title += "###CustomGui_" + container.getContainer().getCanvasID() + "_" + panel->id;
+    title += "###CustomGui_" + (hostLabel.empty() ? container.getContainer().getCanvasID() : "host_" + hostLabel) + "_" + panel->id;
 
     const float snapshotDropdownWidth = 180.0f;
     const float modeButtonWidth = snapshotDropdownWidth * 0.5f;
