@@ -385,6 +385,8 @@ void ofxOceanodeCustomGuiPanel::draw()
             if(ImGui::SmallButton("+URL")){
                 ImGui::OpenPopup("Add URL");
             }
+            ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+            ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
             if(ImGui::BeginPopupModal("Add URL", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
                 static char urlBuffer[512] = "";
                 ImGui::InputText("URL", urlBuffer, sizeof(urlBuffer));
@@ -997,6 +999,8 @@ void ofxOceanodeCustomGuiPanel::draw()
             ImGui::OpenPopup(createSnapshotFromPopup ? "New Snapshot" : "Rename Snapshot");
             requestOpenRenameSnapshotPopup = false;
         }
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if(ImGui::BeginPopupModal("New Snapshot", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
             char snapshotNameBuffer[256];
             std::snprintf(snapshotNameBuffer, sizeof(snapshotNameBuffer), "%s", snapshotRenameValue.c_str());
@@ -1021,6 +1025,8 @@ void ofxOceanodeCustomGuiPanel::draw()
             }
             ImGui::EndPopup();
         }
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if(ImGui::BeginPopupModal("Rename Snapshot", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
             char snapshotNameBuffer[256];
             std::snprintf(snapshotNameBuffer, sizeof(snapshotNameBuffer), "%s", snapshotRenameValue.c_str());
@@ -1043,6 +1049,8 @@ void ofxOceanodeCustomGuiPanel::draw()
             ImGui::OpenPopup("Delete Snapshot?");
             requestOpenDeleteSnapshotPopup = false;
         }
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if(ImGui::BeginPopupModal("Delete Snapshot?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
             const CustomGuiSnapshotData* snapshotToDelete = nullptr;
             if(snapshotBank != nullptr){
@@ -1074,6 +1082,8 @@ void ofxOceanodeCustomGuiPanel::draw()
             ImGui::OpenPopup("Delete Custom GUI?");
             requestOpenDeletePanelPopup = false;
         }
+        ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+        ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
         if(ImGui::BeginPopupModal("Delete Custom GUI?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)){
             ImGui::TextWrapped("Delete custom GUI \"%s\"?", panel->name.c_str());
             ImGui::TextDisabled("This removes the GUI layout and its snapshots from this canvas.");
@@ -1162,6 +1172,8 @@ void ofxOceanodeCustomGuiPanel::drawSetValuePopup()
         requestOpenSetValuePopup = false;
     }
 
+    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if(!ImGui::BeginPopupModal("Set Value", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     ofxOceanodeAbstractParameter* parameter = setValueParameterPath.empty() ? nullptr : container.findCustomGuiParameter(setValueParameterPath);
@@ -1265,6 +1277,8 @@ void ofxOceanodeCustomGuiPanel::drawSetVectorSizePopup()
         requestOpenSetVectorSizePopup = false;
     }
 
+    ImGui::SetNextWindowViewport(ImGui::GetMainViewport()->ID);
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
     if(!ImGui::BeginPopupModal("Set Vector Size", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     ofxOceanodeAbstractParameter* parameter =
