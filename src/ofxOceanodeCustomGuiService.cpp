@@ -152,11 +152,16 @@ void ofxOceanodeCustomGuiService::loadCustomGuis(const std::string& presetPath)
         customGuiPanelsData.clear();
     }
 
+    // Widgets without a parameter: kept as they are (Line, Snapshot Matrix and
+    // Randomizer used to be dropped here on every load)
     auto isStaticWidgetType = [](CustomGuiWidgetType type){
         return type == CustomGuiWidgetType::Label ||
                type == CustomGuiWidgetType::BackgroundPanel ||
                type == CustomGuiWidgetType::Text ||
-               type == CustomGuiWidgetType::Image;
+               type == CustomGuiWidgetType::Image ||
+               type == CustomGuiWidgetType::Line ||
+               type == CustomGuiWidgetType::SnapshotMatrix ||
+               type == CustomGuiWidgetType::Randomizer;
     };
 
     std::vector<CustomGuiPanelData> sanitizedPanels;
