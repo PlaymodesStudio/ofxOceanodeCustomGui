@@ -33,7 +33,8 @@ enum class CustomGuiWidgetType {
 	Image,
     SnapshotMatrix,
     CustomRegion,
-    Scope
+    Scope,
+    Randomizer
 };
 
 struct CustomGuiParameterReference {
@@ -138,6 +139,7 @@ inline std::string customGuiWidgetTypeToString(CustomGuiWidgetType type)
             case CustomGuiWidgetType::SnapshotMatrix: return "SnapshotMatrix";
             case CustomGuiWidgetType::CustomRegion: return "CustomRegion";
             case CustomGuiWidgetType::Scope: return "Scope";
+            case CustomGuiWidgetType::Randomizer: return "Randomizer";
     }
     return "Slider";
 }
@@ -170,6 +172,7 @@ inline CustomGuiWidgetType customGuiWidgetTypeFromString(const std::string& type
     if(type == "SnapshotMatrix") return CustomGuiWidgetType::SnapshotMatrix;
     if(type == "CustomRegion") return CustomGuiWidgetType::CustomRegion;
     if(type == "Scope") return CustomGuiWidgetType::Scope;
+    if(type == "Randomizer") return CustomGuiWidgetType::Randomizer;
     return CustomGuiWidgetType::Slider;
 }
 

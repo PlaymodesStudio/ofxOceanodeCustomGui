@@ -155,6 +155,10 @@ void ofxOceanodeCustomGuiPanel::draw()
             widget.config["activeColor"] = customGuiColorToJson(ofColor(102, 0, 0, 255));
             widget.config["filledColor"] = customGuiColorToJson(ofColor(51, 102, 0, 255));
             widget.config["emptyColor"] = customGuiColorToJson(ofColor(70, 70, 70, 255));
+        }else if(type == CustomGuiWidgetType::Randomizer){
+            widget.config["amount"] = 1.0f;
+            widget.config["exclude"] = ofJson::array();
+            widget.config["groups"] = ofJson::object();
         }
         auto cell = findNextAvailableCell(panel->layout, widget.spanW, widget.spanH);
         widget.gridX = cell.first;
@@ -380,6 +384,10 @@ void ofxOceanodeCustomGuiPanel::draw()
             ImGui::SameLine(0, 8.0f);
             if(ImGui::SmallButton("+Snapshot Matrix")){
                 createStaticWidget(CustomGuiWidgetType::SnapshotMatrix, "Snapshots", 4, 2, ofColor::white);
+            }
+            ImGui::SameLine(0, 8.0f);
+            if(ImGui::SmallButton("+Randomizer")){
+                createStaticWidget(CustomGuiWidgetType::Randomizer, "Randomize", 3, 2, ofColor(255, 140, 40, 255));
             }
             ImGui::SameLine(0, 8.0f);
             if(ImGui::SmallButton("+URL")){
@@ -659,7 +667,8 @@ void ofxOceanodeCustomGuiPanel::draw()
                                   widget.type == CustomGuiWidgetType::Text ||
                                   widget.type == CustomGuiWidgetType::Line ||
                                   widget.type == CustomGuiWidgetType::Image ||
-                                  widget.type == CustomGuiWidgetType::SnapshotMatrix);
+                                  widget.type == CustomGuiWidgetType::SnapshotMatrix ||
+                                  widget.type == CustomGuiWidgetType::Randomizer);
             ofxOceanodeAbstractParameter* parameter = hasParameter ? findParameter(widget) : nullptr;
             renderWidget(widget, parameter, ImVec2(w, h));
 
@@ -977,7 +986,8 @@ void ofxOceanodeCustomGuiPanel::draw()
                                         widget.type == CustomGuiWidgetType::Text ||
                                         widget.type == CustomGuiWidgetType::Line ||
                                         widget.type == CustomGuiWidgetType::Image ||
-                                        widget.type == CustomGuiWidgetType::SnapshotMatrix);
+                                        widget.type == CustomGuiWidgetType::SnapshotMatrix ||
+                                  widget.type == CustomGuiWidgetType::Randomizer);
             ofxOceanodeAbstractParameter* parameter = hasParameter ? findParameter(widget) : nullptr;
             if(drawWidgetProperties(widget, propertiesWidgetIndex, parameter)){
                 widgetToRemove = propertiesWidgetIndex;
