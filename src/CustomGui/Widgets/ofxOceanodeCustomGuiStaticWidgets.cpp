@@ -3,6 +3,9 @@
 #include "CustomGui/Widgets/ofxOceanodeCustomGuiWidgetHelpers.h"
 #include "ofxOceanodeCustomGuiService.h"
 #include <algorithm>
+#include <map>
+#include <random>
+#include <set>
 #include <cstdio>
 
 namespace {
@@ -347,6 +350,162 @@ void initializeSnapshotMatrixWidget(CustomGuiWidget& widget, ofxOceanodeAbstract
     ensureWidgetLabelColor(widget);
 }
 
+
+// ── Randomizer ─────────────────────────────────────────────────────────────
+// A button that sets the panel's parameters to random values within their
+// ranges: every parameter a widget of this panel shows (float, int, bool,
+// float vector), except the ones excluded in the widget's properties and the
+// notes a playing PianoKeyboard drives (its Gate and Pitch). config:
+//   exclude  parameter paths left alone
+//   groups   {path: n}: parameters with the same n > 0 share one random draw,
+//            each scaled into its own range (like Reaktor knobs on one MIDI CC)
+//   amount   1 jumps to the random values, less moves that far toward them
+// Values are written into the parameters, so snapshots keep recalling them;
+// a parameter fed by a cable is skipped.
+
+std::vector<std::string> randomizerCandidates(ofxOceanodeCustomGuiService& service, const CustomGuiPanelData& panel)
+{
+    std::set<std::string> skip;
+    for(const auto& w : panel.layout.widgets){
+        if(w.type == CustomGuiWidgetType::PianoKeyboard && w.config.value("play", false)){
+            skip.insert(w.parameterRef.parameterPath);
+            skip.insert(w.config.value("pitchPath", std::string()));
+        }
+    }
+    std::vector<std::string> paths;
+    for(const auto& w : panel.layout.widgets){
+        const std::string& path = w.parameterRef.parameterPath;
+        if(path.empty() || skip.count(path) || std::find(paths.begin(), paths.end(), path) != paths.end()) continue;
+        if(w.type == CustomGuiWidgetType::Scope || w.type == CustomGuiWidgetType::CustomRegion ||
+           w.type == CustomGuiWidgetType::VUMeter || w.type == CustomGuiWidgetType::Waveform ||
+           w.type == CustomGuiWidgetType::FFT) continue;
+        auto* p = service.findCustomGuiParameter(path);
+        if(p == nullptr) continue;
+        if(isFloatParameter(*p) || isIntParameter(*p) || isFloatVectorParameter(*p) || p->valueType() == typeid(bool).name())
+            paths.push_back(path);
+    }
+    return paths;
+}
+
+void applyRandomizer(ofxOceanodeCustomGuiService& service, const CustomGuiPanelData& panel, const CustomGuiWidget& widget)
+{
+    static std::mt19937 rng{std::random_device{}()};
+    auto draw = [&](){ return std::uniform_real_distribution<float>(0.f, 1.f)(rng); };
+    std::set<std::string> exclude;
+    if(widget.config.contains("exclude") && widget.config["exclude"].is_array())
+        for(const auto& e : widget.config["exclude"]) if(e.is_string()) exclude.insert(e.get<std::string>());
+    const ofJson groups = widget.config.value("groups", ofJson::object());
+    const float a = ofClamp(widget.config.value("amount", 1.0f), 0.f, 1.f);
+    std::map<int, float> shared;
+    for(const auto& path : randomizerCandidates(service, panel)){
+        if(exclude.count(path)) continue;
+        auto* p = service.findCustomGuiParameter(path);
+        if(p == nullptr || p->hasInConnection()) continue;
+        const int group = groups.contains(path) && groups[path].is_number() ? groups[path].get<int>() : 0;
+        auto pick = [&](){
+            if(group <= 0) return draw();
+            auto it = shared.find(group);
+            if(it != shared.end()) return it->second;
+            return shared[group] = draw();
+        };
+        if(isFloatParameter(*p)){
+            auto& f = p->cast<float>().getParameter();
+            f = ofLerp(f.get(), ofLerp(f.getMin(), f.getMax(), pick()), a);
+        }else if(isIntParameter(*p)){
+            auto& i = p->cast<int>().getParameter();
+            i = (int)std::round(ofLerp((float)i.get(), ofLerp((float)i.getMin(), (float)i.getMax(), pick()), a));
+        }else if(p->valueType() == typeid(bool).name()){
+            auto& b = p->cast<bool>().getParameter();
+            if(draw() < a) b = pick() >= 0.5f;
+        }else if(isFloatVectorParameter(*p)){
+            auto& v = p->cast<std::vector<float>>().getParameter();
+            auto value = v.get();
+            const float r = group > 0 ? pick() : 0.f;
+            for(size_t k = 0; k < value.size(); ++k){
+                const float mn = k < v.getMin().size() ? v.getMin()[k] : (v.getMin().empty() ? 0.f : v.getMin()[0]);
+                const float mx = k < v.getMax().size() ? v.getMax()[k] : (v.getMax().empty() ? 1.f : v.getMax()[0]);
+                value[k] = ofLerp(value[k], ofLerp(mn, mx, group > 0 ? r : draw()), a);
+            }
+            v = value;
+        }
+    }
+}
+
+bool renderRandomizerWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter*)
+{
+    const ImVec2 size = widgetItemSize(context);
+    const ofColor body = widgetBodyColor(widget, ofColor(62, 62, 70, 255));
+    ImGui::BeginGroup();
+    ImGui::PushStyleColor(ImGuiCol_Button, colorToImVec4(body));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, colorToImVec4(widget.color));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, colorToImVec4(widget.color));
+    ImGui::SetWindowFontScale(std::max(0.2f, context.zoom * widgetLabelFontScale(widget)));
+    const std::string label = (widget.label.empty() ? std::string("Randomize") : widget.label) + "##randomizer";
+    if(ImGui::Button(label.c_str(), size) && !context.designMode){
+        if(const auto* panel = context.container.getCustomGuiPanelData(context.panelId))
+            applyRandomizer(context.container, *panel, widget);
+    }
+    ImGui::SetWindowFontScale(std::max(0.5f, context.zoom));
+    ImGui::PopStyleColor(3);
+    ImGui::EndGroup();
+    return true;
+}
+
+void drawRandomizerProperties(CustomGuiWidgetPropertiesContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter*)
+{
+    float amount = widget.config.value("amount", 1.0f);
+    if(ImGui::SliderFloat("Amount", &amount, 0.f, 1.f)){
+        widget.config["amount"] = amount;
+        context.container.markCustomGuisDirty();
+    }
+    const CustomGuiPanelData* panel = context.getPanelData ? context.getPanelData() : nullptr;
+    if(panel == nullptr) return;
+    if(!widget.config.contains("exclude") || !widget.config["exclude"].is_array()) widget.config["exclude"] = ofJson::array();
+    if(!widget.config.contains("groups") || !widget.config["groups"].is_object()) widget.config["groups"] = ofJson::object();
+    auto& exclude = widget.config["exclude"];
+    auto& groups = widget.config["groups"];
+    const auto paths = randomizerCandidates(context.container, *panel);
+    ImGui::TextDisabled("Randomized (untick to leave one alone; group: same number = same draw)");
+    if(ImGui::SmallButton("All")){ exclude = ofJson::array(); context.container.markCustomGuisDirty(); }
+    ImGui::SameLine();
+    if(ImGui::SmallButton("None")){ exclude = ofJson::array(); for(const auto& p : paths) exclude.push_back(p); context.container.markCustomGuisDirty(); }
+    // the label each parameter has on this panel
+    std::map<std::string, std::string> labels;
+    for(const auto& w : panel->layout.widgets) if(!w.parameterRef.parameterPath.empty() && !w.label.empty()) labels[w.parameterRef.parameterPath] = w.label;
+    if(ImGui::BeginChild("##randomizerTargets", ImVec2(0, std::min(360.f, 26.f + 24.f * (float)paths.size())), true)){
+        for(size_t i = 0; i < paths.size(); ++i){
+            const std::string& path = paths[i];
+            ImGui::PushID((int)i);
+            bool on = std::find(exclude.begin(), exclude.end(), path) == exclude.end();
+            if(ImGui::Checkbox("##on", &on)){
+                if(on) exclude.erase(std::remove(exclude.begin(), exclude.end(), ofJson(path)), exclude.end());
+                else exclude.push_back(path);
+                context.container.markCustomGuisDirty();
+            }
+            ImGui::SameLine();
+            int group = groups.contains(path) && groups[path].is_number() ? groups[path].get<int>() : 0;
+            ImGui::SetNextItemWidth(36);
+            if(ImGui::DragInt("##group", &group, 0.1f, 0, 128)){
+                if(group > 0) groups[path] = group; else groups.erase(path);
+                context.container.markCustomGuisDirty();
+            }
+            ImGui::SameLine();
+            const auto label = labels.find(path);
+            if(label != labels.end()) ImGui::Text("%s  ", label->second.c_str()), ImGui::SameLine();
+            ImGui::TextDisabled("%s", path.c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+}
+
+void initializeRandomizerWidget(CustomGuiWidget& widget, ofxOceanodeAbstractParameter&)
+{
+    widget.spanW = 3;
+    widget.spanH = 2;
+    widget.config["amount"] = widget.config.value("amount", 1.0f);
+    ensureWidgetLabelColor(widget);
+}
 } // namespace
 
 namespace ofxOceanodeCustomGuiStaticWidgets {
@@ -380,6 +539,12 @@ void registerWidgets(ofxOceanodeCustomGuiWidgetRegistry& registry)
                    initializeImageWidget,
                    renderImageWidget,
                    drawImageProperties);
+
+    registerWidget(registry, CustomGuiWidgetType::Randomizer,
+                   [](ofxOceanodeAbstractParameter&){ return false; },
+                   initializeRandomizerWidget,
+                   renderRandomizerWidget,
+                   drawRandomizerProperties);
 
     registerWidget(registry, CustomGuiWidgetType::SnapshotMatrix,
                    [](ofxOceanodeAbstractParameter&){ return false; },

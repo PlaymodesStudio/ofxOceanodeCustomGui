@@ -3,7 +3,10 @@
 #include "CustomGui/Widgets/ofxOceanodeCustomGuiWidgetHelpers.h"
 #include "ofxOceanodeCustomGuiService.h"
 #include "CustomGui/ofxOceanodeCustomGuiWidgets.h"
+#include "ofxOceanodeNodeModel.h"
 #include <algorithm>
+#include <map>
+#include <set>
 #include <cmath>
 
 namespace {
@@ -176,9 +179,182 @@ int pianoNoteFromPosition(const std::vector<PianoKeyGeometry>& geometry, int sta
     return -1;
 }
 
+// ── PianoKeyboard "Play" mode ───────────────────────────────────────────────
+// With config "play" on, the keyboard plays an instrument from the computer
+// keyboard and the mouse, like the SuperCollider boxes' Piano footer, instead
+// of selecting notes. Bound to a Gate vector; config "pitchPath" names the
+// Pitch vector it drives. While the panel window has focus (and is
+// not in design mode): the keys play like the SuperCollider boxes' piano:
+// Z X C V B N M , . are white keys from the base note with S D G H J L ñ the
+// black keys between them, Q..P are white keys an octave up with 2 3 5 6 7 9 0
+// their black keys; Up / Down move the base by an octave. Each note takes a free voice; with all
+// voices busy the newest notes win and older held notes come back when a newer
+// one is released. A voice is closed before its pitch moves, then opened at
+// config "velocity" (the gate level is the note's velocity).
+
+struct NoteKeyboardState {
+    struct Note { int key; float pitch; };   // key: ImGuiKey, or -1 for the mouse
+    std::vector<Note> held, slots;
+    int base = 48;
+    bool driving = false;
+};
+
+std::map<std::string, NoteKeyboardState>& noteKeyboardStates()
+{
+    static std::map<std::string, NoteKeyboardState> states;
+    return states;
+}
+
+struct NoteKeyPitch { ImGuiKey key; int semitones; };
+constexpr NoteKeyPitch kNoteKeys[] = {
+    // the SuperCollider boxes' piano layout (scKeyboardPiano): white keys on the
+    // bottom row and on Q..P (an octave up), black keys on the rows above them
+    // (ñ = the key right of L on a Spanish keyboard: ImGuiKey_Semicolon)
+    {ImGuiKey_Z, 0}, {ImGuiKey_X, 2}, {ImGuiKey_C, 4}, {ImGuiKey_V, 5}, {ImGuiKey_B, 7}, {ImGuiKey_N, 9},
+    {ImGuiKey_M, 11}, {ImGuiKey_Comma, 12}, {ImGuiKey_Period, 14},
+    {ImGuiKey_S, 1}, {ImGuiKey_D, 3}, {ImGuiKey_G, 6}, {ImGuiKey_H, 8}, {ImGuiKey_J, 10}, {ImGuiKey_L, 13},
+    {ImGuiKey_Semicolon, 15},
+    {ImGuiKey_Q, 12}, {ImGuiKey_W, 14}, {ImGuiKey_E, 16}, {ImGuiKey_R, 17}, {ImGuiKey_T, 19}, {ImGuiKey_Y, 21},
+    {ImGuiKey_U, 23}, {ImGuiKey_I, 24}, {ImGuiKey_O, 26}, {ImGuiKey_P, 28},
+    {ImGuiKey_2, 13}, {ImGuiKey_3, 15}, {ImGuiKey_5, 18}, {ImGuiKey_6, 20}, {ImGuiKey_7, 22}, {ImGuiKey_9, 25},
+    {ImGuiKey_0, 27}
+};
+
+// A Gate parameter usually has its Pitch beside it on the same node
+std::string guessPitchPath(ofxOceanodeAbstractParameter& parameter)
+{
+    std::string pitchPath;
+    auto* model = parameter.getNodeModel();
+    const std::string name = parameter.getEscapedName();
+    const auto at = name.find("Gate");
+    if(model != nullptr && at != std::string::npos){
+        pitchPath = model->getParameterGroup().getEscapedName() + "/" + name.substr(0, at) + "Pitch" + name.substr(at + 4);
+    }
+    return pitchPath;
+}
+
+bool renderPlayingPianoKeyboard(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter* parameter)
+{
+    if(parameter == nullptr || !isFloatVectorParameter(*parameter)) return false;
+    auto& gateParam = parameter->cast<std::vector<float>>().getParameter();
+    const std::string pitchPath = widget.config.value("pitchPath", std::string());
+    auto* pitchAbs = pitchPath.empty() ? nullptr : context.container.findCustomGuiParameter(pitchPath);
+    ofParameter<std::vector<float>>* pitchParam = (pitchAbs != nullptr && isFloatVectorParameter(*pitchAbs))
+        ? &pitchAbs->cast<std::vector<float>>().getParameter() : nullptr;
+
+    const std::string stateKey = context.panelId + "|" + widget.parameterRef.parameterPath;
+    NoteKeyboardState& st = noteKeyboardStates()[stateKey];
+    const auto& io = ImGui::GetIO();
+    const bool playable = context.interactive && !context.designMode && pitchParam != nullptr;
+    const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    const bool keys = playable && focused && !io.AppFocusLost && !io.WantTextInput
+                      && !io.KeyCtrl && !io.KeySuper && !io.KeyAlt && !io.KeyShift;
+    const int lo = ofClamp(std::min(widget.config.value("loNote", 48), widget.config.value("hiNote", 72)), 0, 127);
+    const int hi = ofClamp(std::max(widget.config.value("loNote", 48), widget.config.value("hiNote", 72)), 0, 127);
+    const float velocity = ofClamp(widget.config.value("velocity", 0.8f), 0.001f, 1.0f);
+
+    // keys: released ones leave, pressed ones join; without focus they all leave
+    if(!keys) st.held.erase(std::remove_if(st.held.begin(), st.held.end(), [](const NoteKeyboardState::Note& n){ return n.key >= 0; }), st.held.end());
+    if(keys && ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) st.base = std::min(96, st.base + 12);
+    if(keys && ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) st.base = std::max(0, st.base - 12);
+    st.held.erase(std::remove_if(st.held.begin(), st.held.end(), [](const NoteKeyboardState::Note& n){
+        return n.key >= 0 && !ImGui::IsKeyDown(static_cast<ImGuiKey>(n.key));
+    }), st.held.end());
+    if(keys){
+        for(const auto& m : kNoteKeys){
+            if(ImGui::IsKeyPressed(m.key, false)) st.held.push_back({(int)m.key, float(st.base + m.semitones)});
+        }
+    }
+
+    ImGui::BeginGroup();
+    drawWidgetLabel(context, widget, context.label);
+    const ImVec2 itemSize = widgetItemSize(context);
+    const float height = std::max(16.0f, itemSize.y), width = std::max(1.0f, itemSize.x);
+    const auto geometry = buildPianoGeometry(lo, hi, width);
+    ImGui::InvisibleButton("##notekeyboard", ImVec2(width, height));
+    const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    const bool hovered = ImGui::IsItemHovered();
+    const int hit = hovered ? pianoNoteFromPosition(geometry, lo, min, io.MousePos, height) : -1;
+    {   // the mouse plays while pressed, and follows a drag across the keys
+        auto mouse = std::find_if(st.held.begin(), st.held.end(), [](const NoteKeyboardState::Note& n){ return n.key == -1; });
+        const bool down = playable && ImGui::IsItemActive() && ImGui::IsMouseDown(0) && hit >= 0;
+        if(!down){ if(mouse != st.held.end()) st.held.erase(mouse); }
+        else if(mouse == st.held.end()) st.held.push_back({-1, float(hit)});
+        else mouse->pitch = float(hit);
+    }
+
+    if(pitchParam != nullptr && (!st.held.empty() || st.driving)){
+        const int count = std::max(1, (int)gateParam.get().size());
+        const bool starting = !st.driving;
+        std::vector<NoteKeyboardState::Note> next(count, {ImGuiKey_None, 0});
+        const int begin = std::max(0, (int)st.held.size() - count);
+        // notes still held keep their voices
+        for(int v = 0; v < std::min(count, (int)st.slots.size()); ++v)
+            for(int k = begin; k < (int)st.held.size(); ++k)
+                if(st.slots[v].key == st.held[k].key && st.slots[v].key != ImGuiKey_None &&
+                   std::none_of(next.begin(), next.end(), [&](const NoteKeyboardState::Note& n){ return n.key == st.held[k].key; })) next[v] = st.held[k];
+        for(int k = begin; k < (int)st.held.size(); ++k){
+            if(std::any_of(next.begin(), next.end(), [&](const NoteKeyboardState::Note& n){ return n.key == st.held[k].key; })) continue;
+            for(auto& n : next) if(n.key == ImGuiKey_None){ n = st.held[k]; break; }
+        }
+        auto p = pitchParam->get(), g = gateParam.get();
+        p.resize(std::max(count, (int)p.size()), p.empty() ? 60.f : p.back());
+        g.resize(count, 0.f);
+        for(int v = 0; v < count; ++v)
+            if(starting || v >= (int)st.slots.size() || st.slots[v].key != next[v].key || st.slots[v].pitch != next[v].pitch) g[v] = 0.f;
+        if(g != gateParam.get()) gateParam.set(g);
+        for(int v = 0; v < count; ++v) if(next[v].key != ImGuiKey_None) p[v] = next[v].pitch;
+        if(p != pitchParam->get()) pitchParam->set(p);
+        for(int v = 0; v < count; ++v) g[v] = next[v].key == ImGuiKey_None ? 0.f : velocity;
+        if(g != gateParam.get()) gateParam.set(g);
+        st.slots = std::move(next);
+        st.driving = !st.held.empty();
+        if(!st.driving) st.slots.clear();
+    }
+
+    // lit keys come from the parameters, so notes from cables show too
+    std::set<int> lit;
+    if(pitchParam != nullptr){
+        const auto& pv = pitchParam->get();
+        const auto& gv = gateParam.get();
+        for(size_t v = 0; v < gv.size() && !pv.empty(); ++v)
+            if(gv[v] > 0.f) lit.insert((int)std::round(pv[v % pv.size()]));
+    }
+    const ofColor litColor = widgetBodyColor(widget, ofColor(65, 185, 220, 255));
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    for(int pass = 0; pass < 2; ++pass){
+        for(int i = 0; i < (int)geometry.size(); ++i){
+            if(geometry[i].isBlack != (pass == 1)) continue;
+            const int note = lo + i;
+            const bool isBlack = geometry[i].isBlack;
+            const ImVec2 a(min.x + geometry[i].x, min.y), b(a.x + geometry[i].w, isBlack ? min.y + height * 0.6f : max.y);
+            const ImU32 color = lit.count(note) ? IM_COL32(litColor.r, litColor.g, litColor.b, 255)
+                              : (hit == note && playable) ? IM_COL32(150, 170, 185, 255)
+                              : isBlack ? IM_COL32(25, 25, 28, 255) : IM_COL32(235, 235, 235, 255);
+            dl->AddRectFilled(a, b, color);
+            dl->AddRect(a, b, IM_COL32(90, 90, 90, 255));
+        }
+    }
+    // the keys the computer keyboard reaches: a line under them, bright while focused
+    for(int i = 0; i < (int)geometry.size(); ++i){
+        const int note = lo + i;
+        if(note < st.base || note > st.base + 28 || geometry[i].isBlack) continue;
+        dl->AddLine(ImVec2(min.x + geometry[i].x + 1, max.y - 2), ImVec2(min.x + geometry[i].x + geometry[i].w - 1, max.y - 2),
+                    keys ? IM_COL32(255, 150, 40, 255) : IM_COL32(150, 150, 150, 140), 2.0f);
+    }
+    if(pitchParam == nullptr && !context.designMode){
+        dl->AddText(ImVec2(min.x + 4, min.y + 2), IM_COL32(200, 40, 40, 255), "set the Pitch parameter in the widget properties");
+    }
+    if(hovered) ImGui::SetTooltip("Click or drag to play. With the panel focused: Z-M and Q-P rows are white keys, the rows above them black keys; Up/Down change octave (base %d)", st.base);
+    ImGui::EndGroup();
+    return true;
+}
+
+
 bool renderPianoKeyboardWidget(CustomGuiWidgetRenderContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter* parameter)
 {
     if(parameter == nullptr) return false;
+    if(widget.config.value("play", false)) return renderPlayingPianoKeyboard(context, widget, parameter);
 
     std::set<int> selectedNotes;
     std::function<void(const std::set<int>&)> applySelection;
@@ -689,7 +865,7 @@ void drawMultiSliderProperties(CustomGuiWidgetPropertiesContext& context, Custom
     }
 }
 
-void drawPianoKeyboardProperties(CustomGuiWidgetPropertiesContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter*)
+void drawPianoKeyboardProperties(CustomGuiWidgetPropertiesContext& context, CustomGuiWidget& widget, ofxOceanodeAbstractParameter* parameter)
 {
     int loNote = ofClamp(widget.config.value("loNote", 48), 0, 127);
     int hiNote = ofClamp(widget.config.value("hiNote", 72), 0, 127);
@@ -707,7 +883,33 @@ void drawPianoKeyboardProperties(CustomGuiWidgetPropertiesContext& context, Cust
         widget.config["dimOutsidePianoRange"] = dimOutsidePianoRange;
         context.container.markCustomGuisDirty();
     }
+
+    // Play: the keys play notes (mouse + computer keyboard) into this Gate vector and a Pitch vector
+    bool play = widget.config.value("play", false);
+    if(ImGui::Checkbox("Play (mouse + computer keyboard)", &play)){
+        widget.config["play"] = play;
+        if(play && widget.config.value("pitchPath", std::string()).empty() && parameter != nullptr)
+            widget.config["pitchPath"] = guessPitchPath(*parameter);
+        context.container.markCustomGuisDirty();
+    }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Bind the widget to a Gate vector. Notes go to the Pitch vector below and open gates at Velocity.\nWith the panel focused: Z-M and Q-P rows are white keys, the rows above them black keys; Up/Down change octave.");
+    if(play){
+        char buffer[512];
+        std::snprintf(buffer, sizeof(buffer), "%s", widget.config.value("pitchPath", std::string()).c_str());
+        if(ImGui::InputText("Pitch parameter", buffer, sizeof(buffer))){
+            widget.config["pitchPath"] = std::string(buffer);
+            context.container.markCustomGuisDirty();
+        }
+        auto* pitch = context.container.findCustomGuiParameter(widget.config.value("pitchPath", std::string()));
+        ImGui::TextDisabled(pitch != nullptr && isFloatVectorParameter(*pitch) ? "found" : "not found (Node_1/Param, a float vector)");
+        float velocity = widget.config.value("velocity", 0.8f);
+        if(ImGui::SliderFloat("Velocity", &velocity, 0.01f, 1.0f)){
+            widget.config["velocity"] = velocity;
+            context.container.markCustomGuisDirty();
+        }
+    }
 }
+
 
 } // namespace
 
